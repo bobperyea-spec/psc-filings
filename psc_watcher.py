@@ -715,7 +715,7 @@ def build_newsletter_page(cfg, site_dir):
     body = ('<ul class="issues">' + "".join(items) + "</ul>") if items else \
         '<p class="empty">The first issue will be posted here soon.</p>'
     tpl = (HERE / "newsletter_template.html").read_text(encoding="utf-8")
-    (out_dir / "index.html").write_text(tpl.replace("__ISSUES__", body), encoding="utf-8")
+    (out_dir / "index.html").write_text(_with_donate(tpl.replace("__ISSUES__", body), site=True), encoding="utf-8")
     return len(issues)
 
 
