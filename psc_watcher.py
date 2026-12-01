@@ -15,13 +15,15 @@ Commands
 """
 import argparse
 import datetime as dt
+import html as htmllib
 import json
 import re
 import sqlite3
+import shutil
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 from bs4 import BeautifulSoup
 
@@ -41,6 +43,7 @@ DEFAULTS = {
     "headed": False,
     "max_docket_fetches": 80,        # case-name lookups per run (each is one page fetch)
     "site_dir": "site",              # where `run --site` writes the public website
+    "newsletter_dir": "newsletters",  # PDFs of newsletter issues, published on the site under /newsletter/
     "custom_domain": "",             # e.g. "psc.example.com" (writes a CNAME file for GitHub Pages)
     "mask_public_comments": True,    # public website only: hide names of people who file public comments
     "llm_summaries": True,           # use the Anthropic API for gaps, only if ANTHROPIC_API_KEY is set
@@ -655,6 +658,67 @@ def _with_donate(html, site):
     return html.replace("__DONATE_ATTR__", "" if code else "hidden").replace("__DONATE__", code)
 
 
+def _with_nav(html, site):
+    """Show the Newsletter link in the header (public site only; the local viewer has no newsletter page)."""
+    nav = '<nav class="topnav"><a href="newsletter/">Newsletter</a></nav>' if site else ""
+    return html.replace("__NAV__", nav)
+
+
+def load_newsletters(src_dir):
+    """Issues are the PDFs in newsletters/. Name a file like 2026-12-01-issue-title.pdf and it is listed with that
+    date and a title made from the rest of the name. Optional newsletters/newsletters.json overrides, keyed by
+    file name: {"2026-12-01-issue-title.pdf": {"title": "...", "date": "2026-12-01", "summary": "..."}}.
+    Newest first."""
+    src_dir = Path(src_dir)
+    if not src_dir.is_dir():
+        return []
+    over = {}
+    mf = src_dir / "newsletters.json"
+    if mf.exists():
+        over = json.loads(mf.read_text(encoding="utf-8"))
+    issues = []
+    for f in sorted(src_dir.glob("*.pdf")):
+        m = re.match(r"(\d{4}-\d{2}-\d{2})[-_ ]?(.*)$", f.stem)
+        date, rest = (m.group(1), m.group(2)) if m else ("", f.stem)
+        o = over.get(f.name, {})
+        title = o.get("title") or re.sub(r"[-_]+", " ", rest).strip().title() or f.stem
+        issues.append({"file": f.name, "path": f, "date": o.get("date", date), "title": title,
+                       "summary": o.get("summary", ""), "kb": max(1, round(f.stat().st_size / 1024))})
+    issues.sort(key=lambda i: (i["date"], i["file"]), reverse=True)
+    return issues
+
+
+def _pretty_date(iso):
+    try:
+        d = dt.date.fromisoformat(iso)
+        return d.strftime("%B ") + str(d.day) + d.strftime(", %Y")
+    except ValueError:
+        return iso
+
+
+def build_newsletter_page(cfg, site_dir):
+    """Write site/newsletter/index.html and copy each issue's PDF next to it."""
+    src = Path(cfg.get("newsletter_dir", "newsletters"))
+    if not src.is_absolute():
+        src = HERE / src
+    out_dir = Path(site_dir) / "newsletter"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    issues = load_newsletters(src)
+    e = htmllib.escape
+    items = []
+    for i in issues:
+        summary = f'<p class="sum">{e(i["summary"])}</p>' if i["summary"] else ""
+        when = f'<span class="when">{e(_pretty_date(i["date"]))}</span>' if i["date"] else ""
+        items.append(f'<li>{when}<a class="issue" href="{quote(i["file"])}">{e(i["title"])}</a>'
+                     f'<span class="muted"> (PDF, {i["kb"]:,} KB)</span>{summary}</li>')
+        shutil.copyfile(i["path"], out_dir / i["file"])
+    body = ('<ul class="issues">' + "".join(items) + "</ul>") if items else \
+        '<p class="empty">The first issue will be posted here soon.</p>'
+    tpl = (HERE / "newsletter_template.html").read_text(encoding="utf-8")
+    (out_dir / "index.html").write_text(tpl.replace("__ISSUES__", body), encoding="utf-8")
+    return len(issues)
+
+
 def build_viewer(conn, cfg, data_dir, site=False):
     """Write the viewer. Local mode: one self-contained data/viewer.html.
     Site mode: site/index.html plus site/data.json, ready to host."""
@@ -667,12 +731,13 @@ def build_viewer(conn, cfg, data_dir, site=False):
         site_dir.mkdir(parents=True, exist_ok=True)
         (site_dir / "data.json").write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
         out = site_dir / "index.html"
-        out.write_text(_with_donate(template.replace("__DATA__", ""), site=True), encoding="utf-8")
+        out.write_text(_with_nav(_with_donate(template.replace("__DATA__", ""), site=True), True), encoding="utf-8")
+        build_newsletter_page(cfg, site_dir)
         if cfg.get("custom_domain"):
             (site_dir / "CNAME").write_text(cfg["custom_domain"].strip() + "\n", encoding="utf-8")
     else:
         out = Path(data_dir) / "viewer.html"
-        out.write_text(_with_donate(template.replace("__DATA__", _json_for_script(payload)), site=False), encoding="utf-8")
+        out.write_text(_with_nav(_with_donate(template.replace("__DATA__", _json_for_script(payload)), site=False), False), encoding="utf-8")
     return out, len(payload["rows"])
 
 

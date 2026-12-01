@@ -264,5 +264,53 @@ class DonateAndDisclaimer(unittest.TestCase):
         self.assertRegex(self.build(True, "<!-- nothing -->"), r'id="donate"\s+hidden')
 
 
+class NewsletterSection(unittest.TestCase):
+    def build(self, files, manifest=None):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            nl = d / "newsletters"
+            nl.mkdir()
+            for name in files:
+                (nl / name).write_bytes(b"%PDF-1.4 test")
+            if manifest:
+                (nl / "newsletters.json").write_text(json.dumps(manifest))
+            cfg = json.loads(json.dumps(w.DEFAULTS))
+            cfg.update(data_dir=str(d / "data"), site_dir=str(d / "site"), newsletter_dir=str(nl))
+            (d / "data").mkdir()
+            conn = w.connect(d / "data")
+            out, _ = w.build_viewer(conn, cfg, str(d / "data"), site=True)
+            conn.close()
+            page = d / "site" / "newsletter" / "index.html"
+            return (Path(out).read_text(), page.read_text(), sorted(p.name for p in (d / "site" / "newsletter").iterdir()))
+
+    def test_empty_section_shows_placeholder_and_link_on_main_page(self):
+        main, page, _ = self.build([])
+        self.assertIn('href="newsletter/"', main)
+        self.assertIn("first issue will be posted", page)
+        self.assertNotIn("__", page)
+
+    def test_issues_listed_newest_first_and_pdfs_copied(self):
+        _, page, files = self.build(["2026-11-03-issue-one.pdf", "2026-12-01-issue-two.pdf"])
+        self.assertLess(page.index("Issue Two"), page.index("Issue One"))
+        self.assertIn("December 1, 2026", page)
+        self.assertIn('href="2026-12-01-issue-two.pdf"', page)
+        self.assertEqual(files, ["2026-11-03-issue-one.pdf", "2026-12-01-issue-two.pdf", "index.html"])
+
+    def test_manifest_overrides_and_html_is_escaped(self):
+        _, page, _ = self.build(["2026-12-01-x.pdf"], {"2026-12-01-x.pdf": {"title": "A <b>&</b> B", "summary": "Hi"}})
+        self.assertIn("A &lt;b&gt;&amp;&lt;/b&gt; B", page)
+        self.assertIn("Hi", page)
+
+    def test_local_viewer_has_no_newsletter_link(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = json.loads(json.dumps(w.DEFAULTS))
+            cfg.update(data_dir=d, site_dir=str(Path(d) / "site"))
+            conn = w.connect(d)
+            out, _ = w.build_viewer(conn, cfg, d, site=False)
+            conn.close()
+            self.assertNotIn("newsletter/", Path(out).read_text())
+            self.assertNotIn("__NAV__", Path(out).read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
