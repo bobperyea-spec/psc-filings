@@ -288,6 +288,7 @@ class NewsletterSection(unittest.TestCase):
         self.assertIn('href="newsletter/"', main)
         self.assertIn("first issue will be posted", page)
         self.assertNotIn("__", page)
+        self.assertIn('href="../favicon.svg"', page)
 
     def test_issues_listed_newest_first_and_pdfs_copied(self):
         _, page, files = self.build(["2026-11-03-issue-one.pdf", "2026-12-01-issue-two.pdf"])

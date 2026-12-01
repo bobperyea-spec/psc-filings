@@ -732,6 +732,7 @@ def build_viewer(conn, cfg, data_dir, site=False):
         (site_dir / "data.json").write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
         out = site_dir / "index.html"
         out.write_text(_with_nav(_with_donate(template.replace("__DATA__", ""), site=True), True), encoding="utf-8")
+        shutil.copyfile(HERE / "assets" / "logo.svg", site_dir / "favicon.svg")
         build_newsletter_page(cfg, site_dir)
         if cfg.get("custom_domain"):
             (site_dir / "CNAME").write_text(cfg["custom_domain"].strip() + "\n", encoding="utf-8")
