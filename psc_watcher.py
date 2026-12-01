@@ -660,7 +660,7 @@ def _with_donate(html, site):
 
 def _with_nav(html, site):
     """Show the Newsletter link in the header (public site only; the local viewer has no newsletter page)."""
-    nav = '<nav class="topnav"><a href="newsletter/">Newsletter</a></nav>' if site else ""
+    nav = '<nav class="topnav"><a href="newsletter/">Read the No 765 Newsletter &rarr;</a></nav>' if site else ""
     return html.replace("__NAV__", nav)
 
 
