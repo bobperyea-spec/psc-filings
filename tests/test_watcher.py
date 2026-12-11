@@ -372,6 +372,16 @@ class SiteBuildTests(unittest.TestCase):
         by = {r["r"]: r for r in p["rows"]}
         self.assertIsNone(by[616201]["l"])                               # no local file links on the public site
 
+    def test_site_has_sitemap_and_robots(self):
+        import xml.etree.ElementTree as ET
+        w.build_viewer(self.conn, self.cfg, self.dir, site=True)
+        robots = (self.dir / "site" / "robots.txt").read_text()
+        self.assertIn("Sitemap: https://psc.example.com/sitemap.xml", robots)
+        ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+        locs = [l.text for l in ET.parse(self.dir / "site" / "sitemap.xml").getroot().findall("s:url/s:loc", ns)]
+        self.assertIn("https://psc.example.com/", locs)
+        self.assertIn("https://psc.example.com/newsletter/", locs)
+
     def test_public_comment_names_are_masked_on_site_only(self):
         w.build_viewer(self.conn, self.cfg, self.dir, site=True)
         by = {r["r"]: r for r in self.payload()["rows"]}

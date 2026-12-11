@@ -719,6 +719,26 @@ def build_newsletter_page(cfg, site_dir):
     return len(issues)
 
 
+def build_seo_files(cfg, site_dir):
+    """Write site/robots.txt and site/sitemap.xml so search engines can find every page."""
+    base = "https://" + cfg["custom_domain"].strip().rstrip("/") + "/"
+    today = dt.date.today().isoformat()
+    urls = [(base, today, "daily", "1.0"), (base + "newsletter/", today, "weekly", "0.7")]
+    nl = Path(site_dir) / "newsletter"
+    for pdf in sorted(nl.glob("*.pdf")) if nl.is_dir() else []:
+        m = re.match(r"(\d{4}-\d{2}-\d{2})", pdf.name)
+        urls.append((base + "newsletter/" + quote(pdf.name), m.group(1) if m else today, "yearly", "0.5"))
+    e = htmllib.escape
+    body = "".join(f"  <url><loc>{e(u)}</loc><lastmod>{d}</lastmod><changefreq>{c}</changefreq>"
+                   f"<priority>{pr}</priority></url>\n" for u, d, c, pr in urls)
+    (Path(site_dir) / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + body + "</urlset>\n",
+        encoding="utf-8")
+    (Path(site_dir) / "robots.txt").write_text(
+        f"User-agent: *\nAllow: /\n\nSitemap: {base}sitemap.xml\n", encoding="utf-8")
+
+
 def build_viewer(conn, cfg, data_dir, site=False):
     """Write the viewer. Local mode: one self-contained data/viewer.html.
     Site mode: site/index.html plus site/data.json, ready to host."""
@@ -736,6 +756,7 @@ def build_viewer(conn, cfg, data_dir, site=False):
         build_newsletter_page(cfg, site_dir)
         if cfg.get("custom_domain"):
             (site_dir / "CNAME").write_text(cfg["custom_domain"].strip() + "\n", encoding="utf-8")
+            build_seo_files(cfg, site_dir)
     else:
         out = Path(data_dir) / "viewer.html"
         out.write_text(_with_nav(_with_donate(template.replace("__DATA__", _json_for_script(payload)), site=False), False), encoding="utf-8")
