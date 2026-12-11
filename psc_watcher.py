@@ -737,6 +737,8 @@ def build_seo_files(cfg, site_dir):
         encoding="utf-8")
     (Path(site_dir) / "robots.txt").write_text(
         f"User-agent: *\nAllow: /\n\nSitemap: {base}sitemap.xml\n", encoding="utf-8")
+    for f in (HERE / "assets").glob("google*.html"):   # Google Search Console verification files
+        shutil.copyfile(f, Path(site_dir) / f.name)
 
 
 def build_viewer(conn, cfg, data_dir, site=False):
