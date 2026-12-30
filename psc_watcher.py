@@ -51,6 +51,8 @@ DEFAULTS = {
     "max_llm_per_run": 60,
     "search_url": ERF_SEARCH_URL,
     "results_timeout_seconds": 240,  # how long to wait for the ERF results page
+    "form_wait_seconds": 10,         # how long to wait for the search form on each try
+    "form_retry_seconds": [20, 60, 120],  # pauses between tries when the PSC page comes back without its form
     # CSS selectors for the ERF search form. These are the real field ids, checked against the live
     # page on Oct 25, 2026 (the dates are <input type="date"> boxes; the search button is labelled GO).
     # If the PSC redesigns the page, run `probe` and update them.
@@ -821,20 +823,49 @@ class BrowserSession:
                 best = b
         return best
 
-    def search(self, start, end):
-        """Run the date-range search and return (html, url) of the results page."""
-        self.open_search()
+    def _find_form(self):
         sel = self.cfg["selectors"]
         s_in = self.page.query_selector(sel["start"]) if sel.get("start") else \
             self._guess_input([r"startdate", r"start", r"begin", r"fromdate", r"from"])
         e_in = self.page.query_selector(sel["end"]) if sel.get("end") else \
             self._guess_input([r"enddate", r"end", r"todate", r"_to\b|to$"])
-        submit = self._find_submit()
-        if not (s_in and e_in and submit):
-            raise ProbeNeeded(
-                "Could not find the date fields or the search button on the ERF search page. "
-                "Run `python psc_watcher.py probe`, then set selectors.start, selectors.end and "
-                "selectors.submit in config.json.")
+        return s_in, e_in, self._find_submit()
+
+    def _load_form(self):
+        """Open the search page and return its (start box, end box, button).
+
+        About one scheduled run in five or six got a page without the form while the runs before and
+        after it were fine, so wait and reload a few times before calling it a failure. Each miss
+        logs what the PSC sent instead.
+        """
+        waits = self.cfg.get("form_retry_seconds", [20, 60, 120])
+        for attempt in range(len(waits) + 1):
+            seen = ""
+            try:
+                resp = self.page.goto(self.cfg.get("search_url", ERF_SEARCH_URL), wait_until="domcontentloaded")
+                give_up = time.time() + self.cfg.get("form_wait_seconds", 10)
+                while True:
+                    form = self._find_form()
+                    if all(form):
+                        return form
+                    if time.time() >= give_up:
+                        break
+                    time.sleep(0.5)
+                text = re.sub(r"\s+", " ", self.page.inner_text("body")).strip()
+                seen = f"HTTP {resp.status if resp else '?'}, title {self.page.title()!r}, text {text[:200]!r}"
+            except Exception as exc:  # noqa: BLE001 - a dropped connection is retried like a missing form
+                seen = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+            print(f"Search form not found (try {attempt + 1} of {len(waits) + 1}): {seen}", file=sys.stderr)
+            if attempt < len(waits):
+                time.sleep(waits[attempt])
+        raise ProbeNeeded(
+            "Could not find the date fields or the search button on the ERF search page. "
+            "If this keeps happening, run `python psc_watcher.py probe`, then set selectors.start, "
+            "selectors.end and selectors.submit in config.json.")
+
+    def search(self, start, end):
+        """Run the date-range search and return (html, url) of the results page."""
+        s_in, e_in, submit = self._load_form()
         for box, day in ((s_in, start), (e_in, end)):
             # <input type="date"> only accepts YYYY-MM-DD; a plain text box takes the US format
             box.fill(day.isoformat() if (box.get_attribute("type") or "").lower() == "date"

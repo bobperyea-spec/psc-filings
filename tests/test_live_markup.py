@@ -138,11 +138,15 @@ FORM = """<html><body><form method="get" action="/result">
 
 class FakeErf(BaseHTTPRequestHandler):
     seen = []
+    bad_forms = 0                    # how many times to serve a page without the form first
 
     def do_GET(self):  # noqa: N802
         u = urlparse(self.path)
         q = parse_qs(u.query)
-        if u.path == "/search":
+        if u.path == "/search" and FakeErf.bad_forms > 0:
+            FakeErf.bad_forms -= 1
+            body = "<html><head><title>Busy</title></head><body>Try again later</body></html>"
+        elif u.path == "/search":
             body = FORM
         elif u.path == "/result":
             FakeErf.seen.append({k: v[0] for k, v in q.items()})
@@ -189,6 +193,7 @@ class EndToEndRun(unittest.TestCase):
 
     def setUp(self):
         FakeErf.seen.clear()
+        FakeErf.bad_forms = 0
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
 
@@ -199,7 +204,8 @@ class EndToEndRun(unittest.TestCase):
         cfg = json.loads(json.dumps(w.DEFAULTS))
         cfg.update(data_dir=str(self.dir / "data"), site_dir=str(self.dir / "site"), viewer_days=100000,
                    search_url=f"http://127.0.0.1:{self.port}/search", max_docket_fetches=0,
-                   results_timeout_seconds=15, llm_summaries=False)
+                   results_timeout_seconds=15, llm_summaries=False,
+                   form_wait_seconds=0, form_retry_seconds=[0, 0])
         cfg.update(over)
         return cfg
 
@@ -218,6 +224,17 @@ class EndToEndRun(unittest.TestCase):
         data = json.loads((self.dir / "site" / "data.json").read_text())
         self.assertEqual(len(data["rows"]), 4)
         conn.close()
+
+    def test_a_page_without_the_form_is_retried(self):
+        FakeErf.bad_forms = 2
+        w.cmd_run(self.args("2026-10-23", "2026-10-24"), self.cfg())
+        self.assertEqual(len(FakeErf.seen), 1)
+
+    def test_a_form_that_never_appears_still_fails(self):
+        FakeErf.bad_forms = 99
+        with self.assertRaises(w.ProbeNeeded):
+            w.cmd_run(self.args("2026-10-23", "2026-10-24"), self.cfg())
+        self.assertEqual(FakeErf.bad_forms, 96)          # three tries, then it gives up
 
     def test_quiet_weekend_is_not_an_error_and_keeps_existing_data(self):
         w.cmd_run(self.args("2026-10-23", "2026-10-24"), self.cfg())
